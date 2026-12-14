@@ -36,6 +36,8 @@ export function bindPlatformExt(host) {
   let mineTab = 'works';
   let discoverTab = 'tracks';
   let paramPoll = null;
+  let refPoll = null;
+  let refStorageKey = '';
   let promptLibrary = null;
   const templateCache = new Map();
 
@@ -720,15 +722,114 @@ export function bindPlatformExt(host) {
     renderCreations('tool-history');
   }
 
-  async function uploadFile(file) {
+  async function uploadFile(file, purpose = 'tool') {
     const form = new FormData();
     form.append('file', file);
     const headers = {};
     if (host.token) headers.Authorization = `Bearer ${host.token}`;
-    const res = await fetch(`${host.API_BASE}/api/uploads?purpose=tool`, { method: 'POST', headers, body: form });
+    const res = await fetch(`${host.API_BASE}/api/uploads?purpose=${encodeURIComponent(purpose)}`, {
+      method: 'POST',
+      headers,
+      body: form,
+    });
     const payload = await res.json();
     if (!res.ok) throw new Error(payload.detail || '上传失败');
     return payload.data.storage_key;
+  }
+
+  function syncRefFileLabel(file) {
+    const nameEl = $('#ref-file-name');
+    if (!nameEl) return;
+    if (file) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      nameEl.textContent = `${file.name} · ${mb}MB`;
+    } else {
+      nameEl.textContent = '点击或拖入参考曲';
+    }
+  }
+
+  function pollRefJob(jobId) {
+    if (refPoll) clearInterval(refPoll);
+    refPoll = setInterval(async () => {
+      try {
+        const payload = await api(`/api/jobs/${jobId}`);
+        const job = payload.data;
+        if ($('#ref-job-status')) {
+          $('#ref-job-status').textContent = `任务 ${job.id} · ${job.status}${job.error_message ? ` · ${job.error_message}` : ''}`;
+        }
+        if (['succeeded', 'failed', 'canceled'].includes(job.status)) {
+          clearInterval(refPoll);
+          refPoll = null;
+          host.refreshSession?.();
+          renderCreations('ref-creations');
+          if (job.status === 'succeeded') showToast('参考曲生成完成');
+        }
+      } catch {
+        clearInterval(refPoll);
+        refPoll = null;
+      }
+    }, 2500);
+  }
+
+  async function referenceGenerate() {
+    const prompt = ($('#ref-prompt')?.value || '').trim();
+    const lyrics = ($('#ref-lyrics')?.value || '').trim();
+    const title = ($('#ref-title')?.value || '').trim();
+    const autoLyrics = Boolean($('#ref-auto-lyrics')?.checked);
+    const file = $('#ref-file')?.files?.[0];
+    if (!file && !refStorageKey) {
+      showToast('请先上传参考音频', 'error');
+      return;
+    }
+    if (prompt.length < 4) {
+      showToast('请写清楚你的需求（至少 4 个字）', 'error');
+      return;
+    }
+    if (lyrics.length > 0 && lyrics.length < 10) {
+      showToast('歌词太短，请写完整一些或留空自动填词', 'error');
+      return;
+    }
+    if (!lyrics && !autoLyrics) {
+      showToast('请填写歌词，或勾选自动填词', 'error');
+      return;
+    }
+    const btn = $('#ref-generate');
+    if (btn) btn.disabled = true;
+    if ($('#ref-job-status')) $('#ref-job-status').textContent = '正在上传 / 提交…';
+    try {
+      if (file) {
+        const okExt = /\.(mp3|wav|m4a|flac|ogg)$/i.test(file.name || '');
+        if (!okExt) throw new Error('仅支持 mp3 / wav / m4a / flac / ogg');
+        if (file.size > 50 * 1024 * 1024) throw new Error('参考音频上限 50MB');
+        refStorageKey = await uploadFile(file, 'reference');
+      }
+      const payload = await api('/api/create/reference', {
+        method: 'POST',
+        body: JSON.stringify({
+          storage_key: refStorageKey,
+          prompt,
+          lyrics,
+          title,
+          auto_lyrics: autoLyrics,
+          idempotency_key: newIdempotencyKey(),
+        }),
+      });
+      if (payload.data?.lyrics_auto && $('#ref-lyrics') && !lyrics) {
+        $('#ref-lyrics').value = payload.data.lyrics || '';
+      }
+      showToast(payload.data?.lyrics_auto ? '已自动填词并入队' : '已入队，按 RunningHub 上游计费');
+      if ($('#ref-job-status')) {
+        $('#ref-job-status').textContent = `任务 ${payload.data.job.id} · ${payload.data.job.status}`;
+      }
+      host.refreshSession?.();
+      pollRefJob(payload.data.job.id);
+      renderCreations('ref-creations');
+    } catch (error) {
+      showToast(error.message, 'error');
+      if ($('#ref-job-status')) $('#ref-job-status').textContent = error.message;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function runTool() {
@@ -1796,6 +1897,9 @@ export function bindPlatformExt(host) {
       syncEngineTabs();
       renderCreations();
     }
+    if (view === 'reference') {
+      renderCreations('ref-creations');
+    }
     if (view === 'tools') {
       $('#tools-grid').hidden = false;
       $('#tool-workbench').hidden = true;
@@ -1937,6 +2041,42 @@ export function bindPlatformExt(host) {
   });
 
   $('#param-generate')?.addEventListener('click', () => paramGenerate());
+  $('#ref-generate')?.addEventListener('click', () => referenceGenerate());
+  $('#ref-file')?.addEventListener('change', (event) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) {
+      refStorageKey = '';
+      syncRefFileLabel(null);
+      return;
+    }
+    refStorageKey = '';
+    syncRefFileLabel(file);
+  });
+  const refZone = $('#ref-upload-zone');
+  if (refZone) {
+    ['dragenter', 'dragover'].forEach((type) => {
+      refZone.addEventListener(type, (event) => {
+        event.preventDefault();
+        refZone.classList.add('is-drag');
+      });
+    });
+    ['dragleave', 'drop'].forEach((type) => {
+      refZone.addEventListener(type, (event) => {
+        event.preventDefault();
+        refZone.classList.remove('is-drag');
+      });
+    });
+    refZone.addEventListener('drop', (event) => {
+      const file = event.dataTransfer?.files?.[0];
+      const input = $('#ref-file');
+      if (!file || !input) return;
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      refStorageKey = '';
+      syncRefFileLabel(file);
+    });
+  }
   $('#agent-new-session')?.addEventListener('click', () => {
     clearAgentAttachments();
     newAgentSession().catch((e) => showToast(e.message, 'error'));

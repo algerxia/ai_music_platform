@@ -456,6 +456,7 @@ const TITLE_MAP = {
   editor: '参数式工作台 · Studio AI',
   agent: '对话式生成 · Studio AI',
   parametric: '参数式生成 · Studio AI',
+  reference: '参考曲生成 · Studio AI',
   tools: '工具箱 · Studio AI',
   discover: '音乐广场 · Studio AI',
   mv: '音乐 MV · Studio AI',
@@ -481,6 +482,7 @@ function pathFor(view, projectId) {
     settings: '/settings',
     agent: '/create/agent',
     parametric: '/create/parametric',
+    reference: '/create/reference',
     tools: '/tools',
     discover: '/discover',
     mv: '/mv',
@@ -502,6 +504,7 @@ function parseLocation() {
   if (path === '/projects') return { view: 'projects' };
   if (path === '/create/agent') return { view: 'agent' };
   if (path === '/create/parametric') return { view: 'parametric' };
+  if (path === '/create/reference') return { view: 'reference' };
   if (path === '/tools') return { view: 'tools' };
   if (path === '/discover') return { view: 'discover' };
   if (path === '/mv') return { view: 'mv' };
@@ -550,6 +553,7 @@ function applyRoute(route) {
     editor: ['参数式', route.label || '工作台'],
     agent: ['创作', '对话式生成'],
     parametric: ['创作', '参数式生成'],
+    reference: ['创作', '参考曲生成'],
     tools: ['工具箱', '全部工具'],
     discover: ['发现', '音乐广场'],
     mv: ['发现', '音乐 MV'],

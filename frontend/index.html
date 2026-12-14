@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=prompt-library-2" />
+  <link rel="stylesheet" href="/styles.css?v=reference-create-1" />
 </head>
 <body class="is-public">
   <div class="public-shell" id="public-shell">
@@ -122,6 +122,9 @@
         <a class="nav-item" href="/create/parametric" data-view="parametric">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h13"/></svg><span>参数式生成</span>
         </a>
+        <a class="nav-item" href="/create/reference" data-view="reference">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 19h16"/></svg><span>参考曲生成</span>
+        </a>
       </nav>
 
       <div class="nav-label nav-label-spaced">发现</div>
@@ -198,7 +201,7 @@
 
           <div class="hero-card">
             <div class="hero-grain"></div><div class="hero-orb orb-one"></div><div class="hero-orb orb-two"></div>
-            <div class="hero-content"><div class="hero-kicker"><span class="hero-kicker-dot"></span>STUDIO AI · DUAL CREATE</div><h2>对话式灵感，<br />或<span>参数式精控。</span></h2><p>左侧可选对话生成（确认后再扣费）或参数式工作台（MiniMax / 苏诺 / Mureka）。<br class="desktop-only" />工具箱与 MV 覆盖后期能力。</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="button button-light" href="/create/agent" data-view="agent">对话式生成 <span>→</span></a><a class="button button-light" href="/create/parametric" data-view="parametric">参数式生成 <span>→</span></a></div></div>
+            <div class="hero-content"><div class="hero-kicker"><span class="hero-kicker-dot"></span>STUDIO AI · CREATE</div><h2>对话式灵感，<br />或<span>参数式精控。</span></h2><p>对话 / 参数 / 参考曲三种开写方式；工具箱与 MV 覆盖后期能力。</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="button button-light" href="/create/agent" data-view="agent">对话式生成 <span>→</span></a><a class="button button-light" href="/create/parametric" data-view="parametric">参数式生成 <span>→</span></a><a class="button button-light" href="/create/reference" data-view="reference">参考曲生成 <span>→</span></a></div></div>
             <div class="hero-visual" aria-hidden="true"><div class="hero-ring ring-a"></div><div class="hero-ring ring-b"></div><div class="hero-ring ring-c"></div><div class="hero-disc"><div class="disc-label"><span class="disc-wave">〰</span><span>IDEA<br />NO. 001</span></div></div><div class="hero-note note-one">D#m</div><div class="hero-note note-two">♬</div><div class="hero-note note-three">82 BPM</div></div>
             <div class="hero-index"><span>01</span><i></i><span>03</span></div>
           </div>
@@ -263,6 +266,41 @@
             <input id="agent-input" maxlength="4000" placeholder="描述你想要的歌，也可附上参考音视频…" autocomplete="off" />
             <button class="button button-primary" type="submit">发送</button>
           </form>
+        </div>
+      </section>
+
+      <section class="view" id="view-reference" aria-labelledby="reference-title">
+        <div class="inner-page parametric-studio">
+          <div class="page-title-row"><div><div class="section-kicker">REFERENCE</div><h1 id="reference-title">参考曲生成</h1><p class="page-description">上传 mp3 / wav 作为参考，再写清你的需求，生成新的一版歌曲。</p></div>
+            <span class="demo-pill"><span class="status-dot"></span><span>MiniMax Music Cover · 上游计费</span></span>
+          </div>
+          <div class="create-split">
+            <div class="create-form-panel">
+              <label class="form-field full-field"><span>参考音频</span>
+                <div class="ref-upload-zone" id="ref-upload-zone">
+                  <input type="file" id="ref-file" accept=".mp3,.wav,.m4a,.flac,.ogg,audio/mpeg,audio/wav,audio/*" />
+                  <div class="ref-upload-copy">
+                    <strong id="ref-file-name">点击或拖入参考曲</strong>
+                    <small>支持 mp3 / wav / m4a / flac / ogg，上限 50MB</small>
+                  </div>
+                </div>
+              </label>
+              <label class="form-field"><span>歌名（可选）</span><input id="ref-title" maxlength="80" placeholder="留空则用需求前几个字" /></label>
+              <label class="form-field full-field"><span>你的需求</span><textarea id="ref-prompt" maxlength="4000" rows="5" placeholder="例：保留原曲节奏与副歌钩子，改成女声流行民谣；情绪更温暖一点；副歌抬高，主歌近麦轻声。"></textarea></label>
+              <label class="form-field full-field"><span>歌词（可选）</span><textarea id="ref-lyrics" maxlength="2000" rows="8" placeholder="可空：不填则按需求自动填词。&#10;[Verse]&#10;…&#10;[Chorus]&#10;…"></textarea></label>
+              <label class="form-field"><span><input type="checkbox" id="ref-auto-lyrics" checked /> 无歌词时自动填词</span></label>
+              <div class="generate-footer">
+                <div class="generation-cost"><span class="cost-icon">◎</span><span><strong>参考曲 → 新歌</strong><small>保留骨架，按需求重做 · RunningHub 计费</small></span></div>
+                <button class="button button-generate" id="ref-generate" type="button">生成新歌 <span class="button-arrow">→</span></button>
+              </div>
+              <p class="field-hint" id="ref-job-status"></p>
+            </div>
+            <aside class="create-side-panel">
+              <div class="section-kicker">MY CREATIONS</div>
+              <h2 class="section-heading">我的创作</h2>
+              <div id="ref-creations" class="creation-list"><div class="empty-block">生成后会出现在这里。</div></div>
+            </aside>
+          </div>
         </div>
       </section>
 
@@ -502,7 +540,7 @@
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
   <div class="modal-backdrop" id="modal-backdrop" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button class="modal-close" type="button" aria-label="关闭">×</button><div class="modal-kicker">NEW CREATION</div><h2 id="modal-title">给灵感一个名字。</h2><p>先从一个项目开始。之后可以随时调整方向。</p><form id="new-project-form"><label class="field-label" for="new-project-name">项目名称</label><input class="modal-input" id="new-project-name" maxlength="80" placeholder="例如：午夜之后" required /><label class="field-label modal-second-label" for="new-project-purpose">创作类型</label><select class="modal-input" id="new-project-purpose"><option value="灵感草稿">灵感草稿</option><option value="电影 / 游戏配乐">电影 / 游戏配乐</option><option value="歌曲制作">歌曲制作</option><option value="Loop / 节奏">Loop / 节奏</option><option value="声音设计">声音设计</option></select><div class="modal-actions"><button class="button button-secondary modal-cancel" type="button">再想一想</button><button class="button button-primary" type="submit">创建项目 <span>→</span></button></div></form></div></div>
   <script src="/config.js?v=public-tunnel"></script>
-  <script type="module" src="/app.js?v=session-memory-1"></script>
+  <script type="module" src="/app.js?v=reference-create-1"></script>
 </body>
 </html>
 

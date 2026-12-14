@@ -181,9 +181,13 @@ async def upload_audio(
     db: Session = Depends(get_db),
 ):
     raw = await file.read()
-    if len(raw) > 200 * 1024 * 1024:
-        raise HTTPException(400, "文件过大（上限 200MB）")
-    suffix = Path(file.filename or "upload.bin").suffix or ".bin"
+    purpose_value = (purpose or "tool").strip().lower()[:64] or "tool"
+    max_bytes = 50 * 1024 * 1024 if purpose_value == "reference" else 200 * 1024 * 1024
+    if len(raw) > max_bytes:
+        raise HTTPException(400, f"文件过大（上限 {max_bytes // (1024 * 1024)}MB）")
+    suffix = (Path(file.filename or "upload.bin").suffix or ".bin").lower()
+    if purpose_value == "reference" and suffix not in {".mp3", ".wav", ".m4a", ".flac", ".ogg"}:
+        raise HTTPException(400, "参考曲仅支持 mp3 / wav / m4a / flac / ogg")
     tmp = data_root() / "uploads" / f"{uuid.uuid4()}{suffix}"
     tmp.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_bytes(raw)
@@ -194,7 +198,7 @@ async def upload_audio(
         content_type=file.content_type or "",
         storage_key=key,
         file_size_bytes=len(raw),
-        purpose=purpose[:64],
+        purpose=purpose_value,
     )
     db.add(row)
     db.commit()
@@ -1250,6 +1254,175 @@ def quick_generate(body: QuickGenerateBody, user: User = Depends(get_current_use
     db.commit()
     enqueue_job(str(job.id))
     return {"data": {"project_id": str(project.id), "job": job_public(job), "cost": 0}}
+
+
+class ReferenceCreateBody(BaseModel):
+    storage_key: str = ""
+    asset_id: UUID | None = None
+    prompt: str = Field(min_length=4, max_length=4000)
+    lyrics: str = ""
+    title: str = ""
+    auto_lyrics: bool = True
+    idempotency_key: str | None = None
+
+
+def _resolve_reference_audio(
+    db: Session, user: User, *, storage_key: str = "", asset_id: UUID | None = None
+) -> tuple[str, Asset | None, Path]:
+    owned = resolve_owned_asset(db, user, asset_id) if asset_id else None
+    key = (owned.storage_key if owned else (storage_key or "")).strip()
+    if not key:
+        raise HTTPException(400, "请上传参考音频或选择已有作品")
+    if not owned and key:
+        upload = db.scalars(
+            select(Upload).where(Upload.user_id == user.id, Upload.storage_key == key).limit(1)
+        ).first()
+        if not upload:
+            raise HTTPException(403, "无权使用该上传文件")
+    path = data_root() / key
+    if not path.exists():
+        raise HTTPException(400, "参考音频文件不存在")
+    suffix = path.suffix.lower()
+    if suffix not in {".mp3", ".wav", ".m4a", ".flac", ".ogg"}:
+        raise HTTPException(400, "参考曲仅支持 mp3 / wav / m4a / flac / ogg")
+    if path.stat().st_size > 50 * 1024 * 1024:
+        raise HTTPException(400, "参考音频过大（上限 50MB）")
+    return key, owned, path
+
+
+@router.post("/api/create/reference")
+def create_from_reference(
+    body: ReferenceCreateBody, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Upload a reference track + requirements → Music Cover new song."""
+    from app.providers import write_lyrics
+
+    if not settings.runninghub_api_key:
+        raise HTTPException(503, "音乐服务未配置")
+
+    storage_key, owned, path = _resolve_reference_audio(
+        db, user, storage_key=body.storage_key, asset_id=body.asset_id
+    )
+    requirements = body.prompt.strip()
+    title = (body.title or requirements[:24] or "参考曲生成").strip()[:120]
+    style_prompt = (
+        f"以用户上传的参考曲为骨架做新歌。"
+        f"保留参考曲的节奏感、编曲气质与旋律走向，按需求做风格/情绪/人声调整，不要简单复制原词原唱。"
+        f"\n用户需求：{requirements}"
+    )[:2000]
+
+    lyrics = (body.lyrics or "").strip()
+    lyrics_auto = False
+    if len(lyrics) < 10:
+        if not body.auto_lyrics:
+            raise HTTPException(400, "人声生成需要歌词（至少 10 字），或开启自动填词")
+        lyrics = write_lyrics(
+            style_prompt,
+            duration_seconds=90,
+            instruction=(
+                "根据参考曲气质与用户需求写可唱歌词：短句、留白、跟着腔走；"
+                "不要复述或抄袭成名作品原词；总字数偏少。"
+            ),
+            title=title,
+            existing_lyrics="",
+        )
+        lyrics_auto = True
+    lyrics = lyrics.strip()[:720]
+    if "\n" in lyrics[600:]:
+        lyrics = lyrics[:720].rsplit("\n", 1)[0].strip()
+    if len(lyrics) < 10:
+        raise HTTPException(500, "自动填词失败，请手动补充歌词后再试")
+
+    project = Project(
+        owner_user_id=user.id,
+        name=title,
+        purpose="参考曲生成",
+        prompt=style_prompt,
+        lyrics=lyrics,
+        genre=[],
+        bpm=90,
+        key_signature="D minor",
+        duration_seconds=90,
+        vocal_mode="vocal",
+        tone="sage",
+        icon="◎",
+    )
+    db.add(project)
+    db.flush()
+
+    if owned:
+        parent = owned
+        parent.lyrics = lyrics or parent.lyrics
+        db.flush()
+    else:
+        parent = Asset(
+            project_id=project.id,
+            user_id=user.id,
+            title=f"{title} · 参考",
+            status="ready",
+            format=path.suffix.lstrip(".") or "mp3",
+            storage_key=storage_key,
+            provider="upload",
+            asset_type="audio",
+            file_size_bytes=path.stat().st_size,
+            lyrics=lyrics,
+            selected=False,
+            version=1,
+            meta={"origin": "reference_upload", "mode": "reference_create"},
+        )
+        db.add(parent)
+        db.flush()
+
+    cover_prompt = (
+        f"{style_prompt}\n保留参考音频的旋律与编曲骨架；按歌词贴合唱，短句换气，"
+        f"像真人歌手跟着旋律唱，禁止朗诵念词。"
+    )[:2000]
+    job = GenerationJob(
+        project_id=project.id,
+        user_id=user.id,
+        job_type="vocal_cover",
+        status="queued",
+        progress_stage="queued",
+        prompt=cover_prompt if len(cover_prompt) >= 8 else f"{cover_prompt} vocal cover",
+        params={
+            "format": "mp3",
+            "instrumental": False,
+            "lyrics": lyrics,
+            "vocal_cover": True,
+            "engine": "minimax",
+            "mode": "cover",
+            "title": title,
+            "context": {
+                "engine": "minimax",
+                "mode": "reference_create",
+                "title": title,
+                "requirements": requirements,
+                "lyrics_auto": lyrics_auto,
+                "parent_asset_id": str(parent.id),
+            },
+        },
+        idempotency_key=body.idempotency_key,
+        provider="runninghub",
+        model="minimax-music-cover",
+        capability_schema_version=CAPABILITY_SCHEMA_VERSION,
+        credit_hold=0,
+        parent_asset_id=parent.id,
+    )
+    db.add(job)
+    db.flush()
+    hold_credits(db, user, 0, project_name=project.name, job_id=job.id, key=str(job.id))
+    db.commit()
+    enqueue_job(str(job.id))
+    return {
+        "data": {
+            "project_id": str(project.id),
+            "job": job_public(job),
+            "lyrics": lyrics,
+            "lyrics_auto": lyrics_auto,
+            "parent_asset_id": str(parent.id),
+            "cost": 0,
+        }
+    }
 
 
 @router.get("/api/albums")
